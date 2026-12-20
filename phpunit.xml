@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Based on vendor/weitzman/drupal-test-traits/docs/phpunit.xml. -->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/weitzman/drupal-test-traits/src/bootstrap-fast.php"
+         colors="true">
+    <php>
+        <!-- The site as seen from inside the DDEV web container. -->
+        <env name="DTT_BASE_URL" value="http://localhost"/>
+        <env name="BROWSERTEST_OUTPUT_DIRECTORY" value=""/>
+    </php>
+    <testsuites>
+        <testsuite name="existing-site">
+            <!-- Tests are namespaced as \Drupal\Tests\dbimage\ExistingSite
+                 (see autoload-dev in composer.json). -->
+            <directory>./tests/src/ExistingSite</directory>
+        </testsuite>
+    </testsuites>
+</phpunit>
