@@ -40,3 +40,6 @@
 Thumbs.db
 node_modules/
 npm-debug.log
+
+# Test run artifacts
+/web/sites/simpletest/
