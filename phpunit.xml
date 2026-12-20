@@ -5,8 +5,11 @@
          bootstrap="vendor/weitzman/drupal-test-traits/src/bootstrap-fast.php"
          colors="true">
     <php>
-        <!-- The site as seen from inside the DDEV web container. -->
-        <env name="DTT_BASE_URL" value="http://localhost"/>
+        <!-- The site as seen from the DDEV web and selenium-chrome containers.
+             DTT_MINK_DRIVER_ARGS (used by the existing-site-javascript suite)
+             is set in the web container by the
+             ddev/ddev-selenium-standalone-chrome add-on. -->
+        <env name="DTT_BASE_URL" value="http://web"/>
         <env name="BROWSERTEST_OUTPUT_DIRECTORY" value=""/>
     </php>
     <testsuites>
@@ -14,6 +17,11 @@
             <!-- Tests are namespaced as \Drupal\Tests\dbimage\ExistingSite
                  (see autoload-dev in composer.json). -->
             <directory>./tests/src/ExistingSite</directory>
+        </testsuite>
+        <testsuite name="existing-site-javascript">
+            <!-- Tests are namespaced as
+                 \Drupal\Tests\dbimage\ExistingSiteJavascript. -->
+            <directory>./tests/src/ExistingSiteJavascript</directory>
         </testsuite>
     </testsuites>
 </phpunit>
