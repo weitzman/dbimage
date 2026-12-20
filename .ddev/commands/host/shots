@@ -1,0 +1,116 @@
+#!/bin/bash
+
+## Description: Screenshot pages of the running site with Playwright.
+## Usage: shots [--login[=name]] [--mobile] [--no-full] [--out=dir] [path|url ...]
+## Example: "ddev shots" or "ddev shots --login --mobile / /admin/content"
+
+set -eu -o pipefail
+
+# For environments where the site can't be opened in a browser (a cloud
+# sandbox, CI): an agent or job runs this and hands over the images.
+#
+# Playwright runs on the host, not in the web container, so it needs
+# `npm install -g playwright && npx playwright install chromium` (already
+# present in Claude Code cloud sessions). A copy in the project's own
+# node_modules is used too.
+command -v node >/dev/null || { echo "shots needs Node.js on the host." >&2; exit 1; }
+NODE_PATH="${DDEV_APPROOT}/node_modules:$(npm root -g 2>/dev/null || true)${NODE_PATH:+:${NODE_PATH}}"
+export NODE_PATH
+# A preinstalled browser directory that sudo-style wrappers drop from the env.
+if [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -d /opt/pw-browsers ]; then
+  export PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
+fi
+
+exec node - "$@" <<'EOF'
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+let chromium;
+try {
+  ({ chromium } = require('playwright'));
+} catch (e) {
+  console.error('Playwright not found. Install it on the host:\n  npm install -g playwright && npx playwright install chromium');
+  process.exit(1);
+}
+
+const site = process.env.DDEV_PRIMARY_URL.replace(/\/$/, '');
+const opts = { login: null, mobile: false, full: true, out: path.join(process.env.DDEV_APPROOT, 'shots') };
+const targets = [];
+for (const arg of process.argv.slice(2)) {
+  let m;
+  if (arg === '--login') opts.login = '';
+  else if ((m = arg.match(/^--login=(.+)$/))) opts.login = m[1];
+  else if (arg === '--mobile') opts.mobile = true;
+  else if (arg === '--no-full') opts.full = false;
+  else if ((m = arg.match(/^--out=(.+)$/))) opts.out = path.resolve(m[1]);
+  else if (arg.startsWith('--')) { console.error(`Unknown option: ${arg}`); process.exit(1); }
+  else targets.push(arg);
+}
+if (targets.length === 0) targets.push('/');
+
+const viewports = [{ name: 'desktop', width: 1280, height: 800 }];
+if (opts.mobile) viewports.push({ name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true });
+
+// "/admin/content?page=2" -> "admin-content-page-2"; "/" -> "home".
+const slug = (target) =>
+  target.replace(/^https?:\/\//, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'home';
+
+(async () => {
+  fs.mkdirSync(opts.out, { recursive: true });
+
+  // A one-time login link beats filling in the form: no password needed.
+  // With no name, drush logs in as user 1.
+  let loginUrl = null;
+  if (opts.login !== null) {
+    const args = ['drush', 'uli', `--uri=${site}`, '--no-browser'];
+    if (opts.login) args.push(`--name=${opts.login}`);
+    loginUrl = execFileSync('ddev', args, { encoding: 'utf8' }).trim().split('\n').pop();
+  }
+
+  // The site is local, so it bypasses any egress proxy; external assets
+  // (fonts, CDNs) still go through it.
+  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+  const browser = await chromium.launch(
+    proxy ? { proxy: { server: proxy, bypass: new URL(site).hostname } } : {}
+  );
+
+  let failed = false;
+  for (const vp of viewports) {
+    const context = await browser.newContext({
+      ignoreHTTPSErrors: true, // DDEV's mkcert CA is not in Chromium's store.
+      viewport: { width: vp.width, height: vp.height },
+      isMobile: !!vp.isMobile,
+      hasTouch: !!vp.hasTouch,
+    });
+    const page = await context.newPage();
+    if (loginUrl && vp === viewports[0]) {
+      await page.goto(loginUrl);
+      // The link is single-use: later viewports reuse this session's cookies.
+      opts.cookies = await context.cookies();
+    } else if (opts.cookies) {
+      await context.addCookies(opts.cookies);
+    }
+
+    for (const target of targets) {
+      const url = /^https?:\/\//.test(target) ? target : site + (target.startsWith('/') ? '' : '/') + target;
+      const file = path.join(opts.out, `${slug(target)}-${vp.name}.png`);
+      try {
+        const response = await page.goto(url, { waitUntil: 'load', timeout: 60000 });
+        // Let late requests settle, but don't hang on pages that never go idle.
+        await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+        await page.screenshot({ path: file, fullPage: opts.full });
+        const status = response ? response.status() : '???';
+        if (!response || status >= 400) failed = true;
+        console.log(`${status}  ${file}  "${await page.title()}"`);
+      } catch (e) {
+        failed = true;
+        console.error(`ERR  ${url}  ${e.message.split('\n')[0]}`);
+      }
+    }
+    await context.close();
+  }
+  await browser.close();
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });
+EOF
